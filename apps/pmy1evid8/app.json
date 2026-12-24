@@ -1,0 +1,23 @@
+{
+  "name": "اعمال ام داوود در یک مجموعه کامل و آسان",
+  "description": "رمز\nrezajan\nدر این اپلیکیشن به طور پیوسته همه اعمال یکجا آمده است و همان متن پیوسته دارای فهرست بندی هم می‌باشد",
+  "version": 1,
+  "updated": "2026-12-24T10:21:00.484Z",
+  "locked": false,
+  "logo": {
+    "bg": "#0d5c2e",
+    "ring": "#ffdf6b",
+    "text": "#ffc933",
+    "name": "",
+    "people": [
+      "grandpa1",
+      "boy",
+      "girl",
+      "brother",
+      "sister",
+      "grandpa2",
+      "grandma1",
+      "grandma2"
+    ]
+  }
+}
