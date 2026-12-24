@@ -1,0 +1,27 @@
+plugins { id "com.android.application" }
+
+android {
+    namespace "ir.appbank.shell"
+    compileSdk 35
+    defaultConfig {
+        applicationId project.property("appId")
+        minSdk 24
+        targetSdk 35
+        versionCode project.property("verCode").toInteger()
+        versionName project.property("verCode")
+        manifestPlaceholders = [appName: project.property("appName")]
+    }
+    signingConfigs {
+        release {
+            storeFile file(project.property("keystore"))
+            storeType "pkcs12"
+            storePassword "appbank"
+            keyAlias "app"
+            keyPassword "appbank"
+        }
+    }
+    buildTypes { release { signingConfig signingConfigs.release; minifyEnabled false } }
+    lint { checkReleaseBuilds false }
+}
+
+dependencies { implementation "androidx.webkit:webkit:1.12.1" }

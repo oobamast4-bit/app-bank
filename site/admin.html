@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>مدیریت بانک اپ</title><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lalezar&display=swap"><link rel="stylesheet" href="style.css"></head>
+<body><main>
+<h1>مدیریت</h1>
+<p><a href="./">← فروشگاه</a></p>
+
+<form id="login" class="card" hidden>
+  <div id="first">
+    <label>مخزن (نام‌کاربری/مخزن)<input id="repo" class="ltr" required></label>
+    <label>توکن گیت‌هاب<input id="token" type="password" class="ltr" autocomplete="off"></label>
+  </div>
+  <label id="passLabel">رمز مدیریت<input id="pass" type="password" minlength="6" required></label>
+  <button class="primary">ورود</button>
+  <button type="button" id="forget" class="danger" hidden>فراموشی رمز / توکن جدید</button>
+</form>
+
+<div id="panel" hidden>
+  <div id="status" class="card muted">…</div>
+  <form id="form" class="card">
+    <h2 id="formTitle">افزودن اپ جدید</h2>
+    <label>نام اپ<input id="name" required maxlength="60"></label>
+    <label>توضیح کوتاه<textarea id="desc" rows="2" maxlength="500"></textarea></label>
+    <label>فایل اپ (یک فایل HTML یا یک ZIP)<input id="file" type="file" accept=".html,.htm,.zip"></label>
+    <label>فایل‌های همراه HTML (اختیاری: css، js، عکس)<input id="extra" type="file" multiple></label>
+    <label>رمز این اپ (برای دوستان؛ خالی = بدون رمز)<input id="appPass" class="ltr" minlength="6" autocomplete="off"></label>
+    <fieldset id="logo">
+      <legend>لوگوی اپ</legend>
+      <canvas id="preview" width="1024" height="1024"></canvas>
+      <div id="presets" class="actions"></div>
+      <div class="colors">
+        <label>رنگ طرح<input id="cBg" type="color" value="#0d5c2e"></label>
+        <label>MOHAJER<input id="cRing" type="color" value="#ffdf6b"></label>
+        <label>نام وسط<input id="cText" type="color" value="#ffc933"></label>
+      </div>
+      <b>افراد روی لوگو</b>
+      <div class="actions"><button type="button" id="allPeople">هر ۱۰ نفر</button><button type="button" id="noPeople">هیچ‌کدام</button></div>
+      <div id="people"></div>
+      <button type="button" id="saveLogo">ذخیره تصویر لوگو</button>
+      <label>نام روی لوگو (خالی = نام اپ)<input id="logoName" maxlength="30"></label>
+      <label>یا تصویر دلخواه به جای این لوگو<input id="icon" type="file" accept="image/*"></label>
+    </fieldset>
+    <div class="actions"><button class="primary" id="save">انتشار</button><button type="button" id="cancel" hidden>انصراف</button></div>
+  </form>
+  <div id="list"></div>
+  <button id="logout">خروج</button>
+</div>
+<p id="msg" role="status"></p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const VAULT='appbank-vault:'+location.pathname.replace(/[^/]*$/,'');
+let token='',repo='',editing=null,files=[],timer;
+const say=t=>{$('msg').textContent=t};
+function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
+const store={get(){try{return JSON.parse(localStorage.getItem(VAULT))}catch{return null}},set(v){try{v?localStorage.setItem(VAULT,JSON.stringify(v)):localStorage.removeItem(VAULT)}catch{}}};
+
+/* the token is kept encrypted with the admin password */
+const b64=buf=>{const u=new Uint8Array(buf);let s='';for(let i=0;i<u.length;i+=32768)s+=String.fromCharCode(...u.subarray(i,i+32768));return btoa(s)};
+const unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function keyFrom(pass,salt){
+  const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveKey']);
+  return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},k,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+}
+
+async function gh(path,opts={}){
+  const r=await fetch('https://api.github.com/repos/'+repo+path,{...opts,cache:'no-store',headers:{Authorization:'Bearer '+token,Accept:opts.raw?'application/vnd.github.raw+json':'application/vnd.github+json'}});
+  if(!r.ok){const e=new Error((await r.json().catch(()=>({}))).message||r.status);e.status=r.status;throw e}
+  return opts.raw?r.text():r.status===204?null:r.json();
+}
+const post=(path,body,method='POST')=>gh(path,{method,body:JSON.stringify(body)});
+
+/* all changes of one action go into a single commit */
+async function commit(message,adds,removes){
+  const blobs=[];
+  for(const a of adds){say('در حال ارسال '+a.path.split('/').pop());blobs.push({path:a.path,mode:'100644',type:'blob',sha:(await post('/git/blobs',{content:a.b64,encoding:'base64'})).sha})}
+  const gone=removes.filter(p=>!adds.some(a=>a.path===p)).map(path=>({path,mode:'100644',type:'blob',sha:null}));
+  for(let attempt=0;;attempt++){
+    const head=(await gh('/git/ref/heads/main')).object.sha;
+    const base=(await gh('/git/commits/'+head)).tree.sha;
+    const tree=await post('/git/trees',{base_tree:base,tree:[...blobs,...gone]});
+    const c=await post('/git/commits',{message,tree:tree.sha,parents:[head]});
+    try{await post('/git/refs/heads/main',{sha:c.sha},'PATCH');return}catch(e){if(attempt>1||e.status!==422)throw e}
+  }
+}
+const textB64=s=>b64(new TextEncoder().encode(s));
+const fileB64=async f=>b64(await f.arrayBuffer());
+async function iconB64(f){
+  const img=await createImageBitmap(f),c=el('canvas',{width:512,height:512}),s=Math.min(img.width,img.height);
+  c.getContext('2d').drawImage(img,(img.width-s)/2,(img.height-s)/2,s,s,0,0,512,512);
+  return c.toDataURL('image/png').split(',')[1];
+}
+
+/* the app is encrypted here, so only ciphertext ever reaches GitHub */
+const UNLOCK=`<!DOCTYPE html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ورود</title><style>body{font-family:Tahoma,sans-serif;background:#1c1e26;color:#fff;text-align:center;padding:25vh 24px 0}
+input,button{font:inherit;font-size:1.1rem;padding:10px;border-radius:10px;border:0;width:100%;max-width:300px;margin:6px 0}button{background:#5c6bc0;color:#fff}</style></head>
+<body><form id="f"><p>رمز عبور را وارد کنید</p><input id="p" type="password" dir="ltr" required><br><button>ورود</button><p id="m"></p></form>
+<script>
+(function(){
+var D=__DATA__,K='appbank-key:'+D.s;
+function un(s){return Uint8Array.from(atob(s),function(c){return c.charCodeAt(0)})}
+async function open(raw){
+  var key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
+  var html=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:un(D.i)},key,un(D.d)));
+  try{localStorage.setItem(K,btoa(String.fromCharCode.apply(null,raw)))}catch(e){}
+  document.open();document.write(html);document.close();
+}
+var saved=null;try{saved=localStorage.getItem(K)}catch(e){}
+if(saved)open(un(saved)).catch(function(){});
+document.getElementById('f').onsubmit=async function(e){
+  e.preventDefault();var m=document.getElementById('m');m.textContent='…';
+  try{
+    var base=await crypto.subtle.importKey('raw',new TextEncoder().encode(document.getElementById('p').value.trim()),'PBKDF2',false,['deriveBits']);
+    await open(new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',salt:un(D.s),iterations:600000,hash:'SHA-256'},base,256)));
+  }catch(x){m.textContent='رمز نادرست است'}
+};
+})();
+<\/script></body></html>`;
+async function lock(file,pass){
+  const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
+  const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},await keyFrom(pass,salt),await file.arrayBuffer());
+  return textB64(UNLOCK.replace('__DATA__',()=>JSON.stringify({s:b64(salt),i:b64(iv),d:b64(data)})));
+}
+
+/* logo: the fixed medallion (template.webp); the theme colour, text colours and name change */
+const PRESETS=[['#0d5c2e','#ffdf6b','#ffc933'],['#12408f','#ffdf6b','#ffc933'],['#8a1230','#ffdf6b','#ffc933'],['#4a1d82','#ffdf6b','#ffc933'],['#00707a','#ffffff','#fff3c4'],['#2b2b2b','#ffdf6b','#ffc933']];
+let logoTouched=false,recolored=null,recoloredFor='';
+const GROUPS=[
+  ['کودکان',[['girl','دختر کوچک'],['boy','پسر کوچک']]],
+  ['خواهر و برادر بزرگ',[['sister','خواهر بزرگ'],['brother','برادر بزرگ']]],
+  ['عروس و داماد',[['bride','عروس'],['groom','داماد']]],
+  ['سالمندان سمت چپ',[['grandpa1','پیرمرد عینکی'],['grandma1','پیرزن روسری گلدار']]],
+  ['سالمندان سمت راست',[['grandpa2','پیرمرد کلاه‌دار'],['grandma2','پیرزن روسری سفید']]]];
+/* left to right order used when arranging the chosen people */
+const ALL=['grandpa1','boy','girl','groom','bride','brother','sister','grandpa2','grandma1','grandma2'];
+let chosen=new Set(ALL);
+function asset(src){const i=new Image();i.onload=()=>{recoloredFor='';drawLogo()};i.src=src;return i}
+const template=asset('template.webp'),front=asset('front.webp'),sprites=Object.fromEntries(ALL.map(n=>[n,asset(`p-${n}.webp`)]));
+const ready=()=>[template,front,...Object.values(sprites)].every(i=>i.complete&&i.naturalWidth);
+function sunburst(g){
+  const r=g.createRadialGradient(512,190,20,512,330,620);
+  [[0,'#fffbd0'],[.18,'#bfe47a'],[.42,'#2f9a45'],[.72,'#0f6a30'],[1,'#06421f']].forEach(s=>r.addColorStop(...s));
+  g.fillStyle=r;g.fillRect(0,0,1024,1024);
+  g.save();g.translate(512,230);g.fillStyle='rgba(255,250,190,.10)';
+  for(let i=0;i<36;i++){g.rotate(Math.PI/18);g.beginPath();g.moveTo(0,0);g.lineTo(760,-28);g.lineTo(760,28);g.fill()}
+  g.restore();g.fillStyle='rgba(255,252,215,.9)';
+  for(let i=0;i<70;i++){
+    const x=(i*397+83)%940+42,y=(i*211+59)%800+40,s=1.5+(i*7)%5;
+    g.beginPath();g.moveTo(x,y-s*3);g.quadraticCurveTo(x,y,x+s*3,y);g.quadraticCurveTo(x,y,x,y+s*3);g.quadraticCurveTo(x,y,x-s*3,y);g.quadraticCurveTo(x,y,x,y-s*3);g.fill();
+  }
+}
+/* [centre x, bottom y, height, widest] */
+const TOP=[[],[[512,405,345,340]],[[355,425,330,300],[669,425,330,300]],[[262,470,300,270],[512,390,340,290],[762,470,300,270]],
+  [[228,470,255,210],[410,400,310,230],[614,400,310,230],[796,470,255,210]],
+  [[205,480,225,190],[350,420,270,200],[512,385,320,220],[674,420,270,200],[819,480,225,190]]];
+const SIDES=[[],[],[[165,720,300,250],[859,720,300,250]],[],[[170,610,255,235],[854,610,255,235],[180,825,245,235],[844,825,245,235]]];
+function place(g,name,[x,bottom,height,widest]){
+  const img=sprites[name],k=Math.min(height/img.naturalHeight,widest/img.naturalWidth),w=Math.round(img.naturalWidth*k),h=Math.round(img.naturalHeight*k);
+  const c=el('canvas',{width:w,height:h}),q=c.getContext('2d');q.drawImage(img,0,0,w,h);
+  const fade=q.createLinearGradient(0,h*.76,0,h);fade.addColorStop(0,'rgba(0,0,0,0)');fade.addColorStop(1,'#000');
+  q.globalCompositeOperation='destination-out';q.fillStyle=fade;q.fillRect(0,h*.76,w,h*.24+1);
+  g.drawImage(c,x-w/2,bottom-h);
+}
+function scene(g){
+  if(chosen.size===ALL.length){g.drawImage(template,0,0,1024,1024);return}
+  sunburst(g);
+  const list=ALL.filter(n=>chosen.has(n)),n=list.length;
+  /* even numbers of extra people go to the two sides, the rest stand on top */
+  const side=n<=3?0:n===4?2:n===5?2:n===6?4:n===7?4:n===8?4:4;
+  const priority=['bride','groom','girl','boy','sister','brother','grandpa1','grandpa2','grandma1','grandma2'];
+  const onTop=priority.filter(p=>chosen.has(p)).slice(0,n-side),others=list.filter(p=>!onTop.includes(p));
+  onTop.sort((a,b)=>ALL.indexOf(a)-ALL.indexOf(b));
+  const top=TOP[onTop.length];
+  onTop.map((p,i)=>[p,top[i]]).sort((a,b)=>b[1][1]-a[1][1]).reverse().forEach(([p,slot])=>place(g,p,slot));
+  if(side){
+    /* grandfathers above, grandmothers below, as in the original design */
+    others.sort((a,b)=>a.startsWith('grandma')-b.startsWith('grandma'));
+    others.forEach((p,i)=>place(g,p,SIDES[side][i]));
+  }
+  const rim=(r,w,c)=>{g.beginPath();g.arc(512,512,r,0,Math.PI*2);g.lineWidth=w;g.strokeStyle=c;g.stroke()};
+  rim(496,30,'#8a5a0a');rim(496,25,'#f6c548');rim(496,11,'#fff0a8');rim(477,4,'#e9b23a');
+  g.drawImage(front,0,0,1024,1024);
+}
+const FONT='Lalezar, Vazirmatn, Tahoma, sans-serif';
+document.fonts.onloadingdone=()=>drawLogo();
+function toHsl(r,g,b){
+  r/=255;g/=255;b/=255;const x=Math.max(r,g,b),n=Math.min(r,g,b),d=x-n,l=(x+n)/2;
+  if(!d)return[0,0,l];
+  const s=d/(1-Math.abs(2*l-1)),h=x===r?(g-b)/d+(g<b?6:0):x===g?(b-r)/d+2:(r-g)/d+4;
+  return[h*60,s,l];
+}
+function toRgb(h,s,l){
+  const a=s*Math.min(l,1-l),f=n=>{const k=(n+h/30)%12;return 255*(l-a*Math.max(-1,Math.min(k-3,9-k,1)))};
+  return[f(0),f(8),f(4)];
+}
+/* only the green parts change; gold, faces and the globe stay as designed */
+function base(theme){
+  const key=theme+[...chosen].sort().join();
+  if(recoloredFor===key)return recolored;
+  const c=el('canvas',{width:1024,height:1024}),g=c.getContext('2d',{willReadFrequently:true});
+  scene(g);
+  if(theme!==PRESETS[0][0]){
+    const [th,ts]=toHsl(...[1,3,5].map(i=>parseInt(theme.slice(i,i+2),16)));
+    const img=g.getImageData(0,0,1024,1024),d=img.data,shift=th-143,scale=Math.min(1.15,ts/.75);
+    for(let i=0,p=0;i<d.length;i+=4,p++){
+      const [h,s,l]=toHsl(d[i],d[i+1],d[i+2]);
+      if(h<72||h>185||s<.18)continue;
+      const x=p%1024-512,y=(p>>10)-852;
+      if(x*x+y*y<180*180&&(p>>10)<888)continue;
+      const rgb=toRgb((h+shift+360)%360,Math.min(1,s*scale),l);d[i]=rgb[0];d[i+1]=rgb[1];d[i+2]=rgb[2];
+    }
+    g.putImageData(img,0,0);
+  }
+  recoloredFor=key;return recolored=c;
+}
+const mix=(hex,to,k)=>'#'+[1,3,5].map(i=>Math.round(parseInt(hex.slice(i,i+2),16)*(1-k)+to*k).toString(16).padStart(2,'0')).join('');
+function banner(g,top,theme,color){
+  const mid=top?-Math.PI/2:Math.PI/2,half=.27,R=484,dir=top?1:-1;
+  g.lineCap='round';
+  const arc=(w,style)=>{g.beginPath();g.arc(512,512,R,mid-half,mid+half);g.lineWidth=w;g.strokeStyle=style;g.stroke()};
+  arc(54,'#8a5a0a');arc(50,'#f6c548');arc(40,mix(theme,0,.25));
+  g.font='bold 33px Georgia, serif';g.direction='ltr';g.fillStyle=color;
+  const gap=6,widths=[...'MOHAJER'].map(ch=>g.measureText(ch).width+gap);
+  let angle=mid-dir*(widths.reduce((a,b)=>a+b,0)-gap)/R/2;
+  [...'MOHAJER'].forEach((ch,i)=>{
+    const a=angle+dir*(widths[i]-gap)/2/R;
+    g.save();g.translate(512+R*Math.cos(a),512+R*Math.sin(a));g.rotate(a+dir*Math.PI/2);g.fillText(ch,0,0);g.restore();
+    angle+=dir*widths[i]/R;
+  });
+}
+/* choose the line split that gives the biggest letters inside the frame */
+function fitName(g,text){
+  const words=text.split(/\s+/).filter(Boolean),options=[[words.join(' ')]];
+  for(let i=1;i<words.length;i++){
+    options.push([words.slice(0,i).join(' '),words.slice(i).join(' ')]);
+    for(let j=i+1;j<words.length;j++)options.push([words.slice(0,i).join(' '),words.slice(i,j).join(' '),words.slice(j).join(' ')]);
+  }
+  let best={size:0,lines:[]};
+  g.font='bold 100px '+FONT;
+  for(const lines of options){
+    const w=Math.max(...lines.map(l=>g.measureText(l).width));
+    const size=Math.min(150,47000/w,275/(lines.length*1.1));
+    if(size>best.size)best={size,lines};
+  }
+  return best;
+}
+function drawLogo(){
+  if(!ready())return;
+  const g=$('preview').getContext('2d'),theme=$('cBg').value,color=$('cText').value;
+  g.clearRect(0,0,1024,1024);g.textAlign='center';g.textBaseline='middle';
+  g.save();g.beginPath();g.arc(512,512,509,0,Math.PI*2);g.clip();
+  g.drawImage(base(theme),0,0);
+  banner(g,true,theme,$('cRing').value);banner(g,false,theme,$('cRing').value);
+  const name=$('logoName').value.trim()||$('name').value.trim()||'نام اپ';
+  const {size,lines}=fitName(g,name);
+  g.font=`bold ${size}px ${FONT}`;g.direction='rtl';g.lineJoin='round';
+  lines.forEach((line,i)=>{
+    const y=528+(i-(lines.length-1)/2)*size*1.1;
+    g.save();g.shadowColor='rgba(0,0,0,.6)';g.shadowBlur=10;g.shadowOffsetY=8;
+    g.lineWidth=size*.09;g.strokeStyle=mix(color,0,.7);g.strokeText(line,512,y);g.restore();
+    const gold=g.createLinearGradient(0,y-size/2,0,y+size/2);
+    gold.addColorStop(0,mix(color,255,.65));gold.addColorStop(.5,color);gold.addColorStop(1,mix(color,0,.22));
+    g.fillStyle=g.strokeStyle=gold;g.lineWidth=size*.025;g.strokeText(line,512,y);g.fillText(line,512,y);
+  });
+  g.restore();
+  document.fonts.load('100px Lalezar',name);
+}
+function logoPng(size){
+  drawLogo();const c=el('canvas',{width:size,height:size});c.getContext('2d').drawImage($('preview'),0,0,size,size);return c.toDataURL('image/png');
+}
+function setLogo(bg,ring,text,name){$('cBg').value=bg;$('cRing').value=ring;$('cText').value=text;if(name!==undefined)$('logoName').value=name;drawLogo()}
+for(const [bg,ring,text] of PRESETS){
+  const b=el('button',{type:'button',className:'swatch',ariaLabel:'رنگ آماده'});
+  b.style.background=bg;b.style.borderColor=ring;b.onclick=()=>{logoTouched=true;setLogo(bg,ring,text)};$('presets').append(b);
+}
+for(const id of ['cBg','cRing','cText','logoName'])$(id).addEventListener('input',()=>{logoTouched=true;drawLogo()});
+$('name').addEventListener('input',drawLogo);
+function setPeople(list){
+  chosen=new Set(list.filter(n=>ALL.includes(n)));
+  for(const b of document.querySelectorAll('.person'))b.setAttribute('aria-pressed',chosen.has(b.dataset.id));
+  drawLogo();
+}
+function choose(list){logoTouched=true;setPeople(list)}
+for(const [title,members] of GROUPS){
+  const ids=members.map(m=>m[0]),both=el('button',{type:'button',textContent:title+' (هر دو)'});
+  both.onclick=()=>choose(ids.every(i=>chosen.has(i))?[...chosen].filter(i=>!ids.includes(i)):[...chosen,...ids]);
+  const tiles=members.map(([id,label])=>{
+    const b=el('button',{type:'button',className:'person'},el('img',{src:`p-${id}.webp`,alt:''}),el('span',{textContent:label}));
+    b.dataset.id=id;b.onclick=()=>choose(chosen.has(id)?[...chosen].filter(i=>i!==id):[...chosen,id]);return b;
+  });
+  $('people').append(el('div',{className:'group'},both,el('div',{className:'pair'},...tiles)));
+}
+$('allPeople').onclick=()=>choose(ALL);$('noPeople').onclick=()=>choose([]);
+setPeople(ALL);
+$('saveLogo').onclick=()=>el('a',{href:logoPng(1024),download:'logo.png'}).click();
+
+async function load(){
+  files=(await gh('/git/trees/main?recursive=1')).tree.filter(t=>t.type==='blob').map(t=>t.path);
+  const ids=files.map(p=>p.match(/^apps\/([^/]+)\/app\.json$/)?.[1]).filter(Boolean);
+  const apps=await Promise.all(ids.map(async id=>({id,...JSON.parse(await gh(`/contents/apps/${id}/app.json?ref=main`,{raw:true}))})));
+  apps.sort((a,b)=>String(b.updated).localeCompare(String(a.updated)));
+  const site=new URL('./',location.href).href;
+  $('list').replaceChildren(...apps.map(a=>{
+    const page=site+'#'+a.id, apk=`https://github.com/${repo}/releases/download/app-${a.id}/${a.id}.apk`;
+    const copy=(label,url)=>{const b=el('button',{textContent:label});b.onclick=async()=>{try{await navigator.clipboard.writeText(url);say('لینک کپی شد ✓')}catch{prompt('لینک:',url)}};return b};
+    const edit=el('button',{textContent:'ویرایش / نسخه جدید'});
+    edit.onclick=()=>{editing=a;$('name').value=a.name;$('desc').value=a.description||'';logoTouched=false;const L=a.logo||{bg:PRESETS[0][0],ring:PRESETS[0][1],text:PRESETS[0][2],name:''};setLogo(L.bg,L.ring,L.text,L.name);setPeople(L.people||ALL);$('formTitle').textContent='ویرایش: '+a.name;$('cancel').hidden=false;$('form').scrollIntoView()};
+    const del=el('button',{textContent:'حذف',className:'danger'});
+    del.onclick=async()=>{
+      if(!confirm(`«${a.name}» و لینک دانلود آن حذف شود؟`))return;
+      try{await commit('delete '+a.id,[],files.filter(p=>p.startsWith(`apps/${a.id}/`)));say('حذف شد.');await load()}catch(e){say('خطا: '+e.message)}
+    };
+    return el('div',{className:'card'},el('h2',{textContent:a.name}),el('div',{className:'muted',textContent:(a.locked?'🔒 رمزدار · ':'')+'نسخه '+Number(a.version).toLocaleString('fa')}),
+      el('div',{className:'actions'},copy('کپی لینک صفحه',page),copy('کپی لینک APK',apk),edit,del));
+  }));
+}
+
+async function status(){
+  clearTimeout(timer);if(!token)return;
+  let busy=false;
+  try{
+    const run=(await gh('/actions/workflows/build.yml/runs?per_page=1')).workflow_runs[0];
+    if(!run)$('status').textContent='هنوز ساختی انجام نشده است.';
+    else{
+      busy=run.status!=='completed';
+      const t=busy?'⏳ در حال ساخت… (چند دقیقه طول می‌کشد)':run.conclusion==='success'?'✅ آخرین ساخت موفق بود؛ لینک‌ها آماده‌اند.':'❌ آخرین ساخت خطا داشت.';
+      $('status').replaceChildren(t+' ',el('a',{href:run.html_url,target:'_blank',textContent:'جزئیات'}));
+    }
+  }catch(e){$('status').textContent='وضعیت خوانده نشد: '+e.message}
+  timer=setTimeout(status,busy?10000:30000);
+}
+
+function reset(){editing=null;$('form').reset();logoTouched=false;setTimeout(()=>setPeople(ALL));$('formTitle').textContent='افزودن اپ جدید';$('cancel').hidden=true}
+$('cancel').onclick=reset;
+
+$('form').onsubmit=async ev=>{
+  ev.preventDefault();
+  const main=$('file').files[0],extra=[...$('extra').files],icon=$('icon').files[0];
+  if(!editing&&!main){say('فایل اپ را انتخاب کنید.');return}
+  const zip=main&&/\.zip$/i.test(main.name),secret=$('appPass').value.trim();
+  if(secret){
+    if(!main){say('برای گذاشتن یا تغییر رمز، فایل HTML اپ را هم انتخاب کنید.');return}
+    if(zip||extra.length){say('اپ رمزدار باید فقط یک فایل HTML باشد.');return}
+    if(secret.length<6){say('رمز اپ حداقل ۶ حرف باشد.');return}
+  }else if(editing?.locked&&main&&!confirm('این اپ رمز دارد. نسخه جدید بدون رمز منتشر شود؟'))return;
+  if(editing?.locked&&!main&&extra.length){say('برای اپ رمزدار فایل همراه اضافه نکنید.');return}
+  if([main,...extra].filter(Boolean).reduce((n,f)=>n+f.size,0)>40*1048576){say('حجم فایل‌ها باید کمتر از ۴۰ مگابایت باشد.');return}
+  $('save').disabled=true;
+  try{
+    const id=editing?.id||'p'+Date.now().toString(36);
+    const dir=`apps/${id}/`, adds=[];
+    let removes=[];
+    const meta={name:$('name').value.trim(),description:$('desc').value.trim(),version:(Number(editing?.version)||0)+1,updated:new Date().toISOString(),locked:main?!!secret:!!editing?.locked};
+    adds.push({path:dir+'app.json',b64:textB64(JSON.stringify(meta,null,2))});
+    if(main){
+      removes=files.filter(p=>p.startsWith(dir+'www/')||p===dir+'source.zip');
+      if(zip)adds.push({path:dir+'source.zip',b64:await fileB64(main)});
+      else adds.push({path:dir+'www/index.html',b64:secret?await lock(main,secret):await fileB64(main)});
+    }
+    if(extra.length){
+      if(zip||(!main&&files.includes(dir+'source.zip')))throw new Error('با ZIP، همه فایل‌ها را داخل خود ZIP بگذارید.');
+      for(const f of extra)if(!adds.some(a=>a.path===dir+'www/'+f.name))adds.push({path:dir+'www/'+f.name,b64:await fileB64(f)});
+    }
+    /* an app that already has its own picture keeps it unless the logo controls are used */
+    if(icon)adds.push({path:dir+'icon.png',b64:await iconB64(icon)});
+    else if(!editing||editing.logo||logoTouched){
+      await document.fonts.load('100px Lalezar',meta.name+$('logoName').value).catch(()=>{});
+      if(!ready())throw new Error('قالب لوگو هنوز بارگذاری نشده است.');
+      adds.push({path:dir+'icon.png',b64:logoPng(512).split(',')[1]});
+      meta.logo={bg:$('cBg').value,ring:$('cRing').value,text:$('cText').value,name:$('logoName').value.trim(),people:[...chosen]};
+    }else if(editing.logo)meta.logo=editing.logo;
+    adds[0]={path:dir+'app.json',b64:textB64(JSON.stringify(meta,null,2))};
+    await commit((editing?'update ':'add ')+id,adds,removes);
+    reset();say('ارسال شد ✓ ساخت اپ شروع می‌شود.');
+    await load();setTimeout(status,4000);
+  }catch(e){say('خطا: '+e.message)}
+  $('save').disabled=false;
+};
+
+async function open_(){
+  $('login').hidden=true;$('panel').hidden=false;
+  await load();status();
+}
+function showLogin(){
+  const v=store.get();
+  $('login').hidden=false;$('panel').hidden=true;
+  $('first').hidden=!!v;$('forget').hidden=!v;
+  const host=location.hostname.split('.')[0],name=location.pathname.split('/')[1];
+  if(location.hostname.endsWith('.github.io'))$('repo').value=host+'/'+name;
+  $('passLabel').firstChild.textContent=v?'رمز مدیریت':'یک رمز مدیریت بسازید (حداقل ۶ حرف)';
+}
+$('login').onsubmit=async ev=>{
+  ev.preventDefault();say('…');
+  const pass=$('pass').value,v=store.get();
+  try{
+    if(v){
+      repo=v.repo;
+      try{token=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(v.iv)},await keyFrom(pass,unb64(v.salt)),unb64(v.data)))}
+      catch{throw new Error('رمز نادرست است.')}
+    }else{
+      repo=$('repo').value.trim();token=$('token').value.trim();
+      const info=await gh('');
+      if(!info.permissions?.push)throw new Error('این توکن اجازه نوشتن ندارد.');
+      const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
+      const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},await keyFrom(pass,salt),new TextEncoder().encode(token));
+      store.set({repo,salt:b64(salt),iv:b64(iv),data:b64(data)});
+    }
+    $('login').reset();say('');await open_();
+  }catch(e){token='';showLogin();say('خطا: '+e.message)}
+};
+$('forget').onclick=()=>{store.set(null);showLogin()};
+$('logout').onclick=()=>{token='';clearTimeout(timer);showLogin()};
+showLogin();
+</script>
+</body></html>

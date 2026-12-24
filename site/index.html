@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>بانک اپلیکیشن</title><link rel="stylesheet" href="style.css"></head>
+<body><main>
+<h1 id="title">بانک اپلیکیشن</h1>
+<input id="search" type="search" placeholder="جستجوی اپ…">
+<a id="all" class="btn" href="#" hidden>دیدن همه اپ‌ها</a>
+<div id="list">در حال بارگذاری…</div>
+<p class="muted">نصب روی اندروید: فایل را دانلود و باز کنید و اگر پرسیده شد «نصب از این منبع» را اجازه دهید.<br>
+آیفون: «نسخه وب» را در Safari باز کنید و از دکمه اشتراک‌گذاری، Add to Home Screen را بزنید.</p>
+<p class="muted"><a href="admin.html">مدیریت</a></p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let apps=[];
+function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
+async function share(app,btn){
+  const url=new URL('#'+app.id,location.href).href;
+  if(navigator.share){try{await navigator.share({title:app.name,url});return}catch(e){if(e.name==='AbortError')return}}
+  try{await navigator.clipboard.writeText(url);btn.textContent='کپی شد ✓'}catch{prompt('لینک:',url)}
+}
+function render(){
+  const only=location.hash.slice(1), q=$('search').value.trim().toLowerCase();
+  const shown=apps.filter(a=>only?a.id===only:(a.name+' '+a.description).toLowerCase().includes(q));
+  $('all').hidden=!only; $('search').hidden=!!only;
+  $('list').replaceChildren(...shown.map(a=>{
+    const s=el('button',{textContent:'اشتراک‌گذاری'}); s.onclick=()=>share(a,s);
+    return el('div',{className:'card'},
+      el('div',{className:'row'},el('img',{src:`apps/${a.id}/_icon.png?v=${a.version}`,alt:''}),
+        el('div',{},el('h2',{textContent:a.name}),
+          el('div',{className:'muted',textContent:`نسخه ${a.version.toLocaleString('fa')} · ${(a.size/1048576).toLocaleString('fa',{maximumFractionDigits:1})} مگابایت`}))),
+      el('p',{textContent:a.description}),
+      el('div',{className:'actions'},
+        el('a',{className:'btn primary',href:a.apk,textContent:'دانلود اندروید'}),
+        el('a',{className:'btn',href:`apps/${a.id}/index.html`,textContent:'نسخه وب'}),s));
+  }));
+  if(!shown.length)$('list').textContent='اپی پیدا نشد.';
+}
+fetch('config.json',{cache:'no-store'}).then(r=>r.json()).then(c=>{$('title').textContent=document.title=c.title}).catch(()=>{});
+fetch('apps.json',{cache:'no-store'}).then(r=>r.json()).then(d=>{apps=d;render()}).catch(()=>$('list').textContent='فهرست بارگذاری نشد؛ صفحه را دوباره باز کنید.');
+$('search').oninput=render; onhashchange=render;
+</script>
+</body></html>
