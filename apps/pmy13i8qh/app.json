@@ -1,8 +1,8 @@
 {
-  "name": "استخاره آفلاین معتبر",
+  "name": "استخاره آفلاین برای معامله ازدواج عمومی",
   "description": "لطفاً به\noobamast4@gmail.com \nپیام دهید برای فعال سازی اپلیکیشن",
-  "version": 1,
-  "updated": "2026-12-24T05:02:45.689Z",
+  "version": 2,
+  "updated": "2026-12-24T05:22:54.572Z",
   "locked": true,
   "logo": {
     "bg": "#ff0000",
@@ -10,10 +10,12 @@
     "text": "#ff00ff",
     "name": "",
     "people": [
-      "boy",
-      "girl",
-      "brother",
-      "sister"
+      "bride",
+      "groom",
+      "grandpa1",
+      "grandma1",
+      "grandpa2",
+      "grandma2"
     ]
   }
 }
