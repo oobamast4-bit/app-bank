@@ -1,0 +1,17 @@
+{
+  "name": "آموزش زبان انگلیسی هشتم و پیش نیاز هفتم",
+  "description": "rezajan\nرمز فعلی",
+  "version": 1,
+  "updated": "2026-12-26T14:12:03.507Z",
+  "locked": true,
+  "logo": {
+    "bg": "#00ff00",
+    "ring": "#000000",
+    "text": "#ff0000",
+    "name": "",
+    "people": [
+      "boy",
+      "girl"
+    ]
+  }
+}
