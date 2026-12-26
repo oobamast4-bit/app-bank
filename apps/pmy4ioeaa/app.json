@@ -1,0 +1,17 @@
+{
+  "name": "انگلیسی هشتم و پیش نیاز هفتم",
+  "description": "",
+  "version": 1,
+  "updated": "2026-12-26T14:30:45.587Z",
+  "locked": false,
+  "logo": {
+    "bg": "#0d5c2e",
+    "ring": "#ffdf6b",
+    "text": "#ffc933",
+    "name": "",
+    "people": [
+      "boy",
+      "girl"
+    ]
+  }
+}

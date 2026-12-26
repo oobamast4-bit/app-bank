@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#06281b"><meta name="description" content="دانلود برنامه‌های اندروید و نسخه وب">
+<title>بانک اپلیکیشن</title><link rel="icon" href="template.webp"><link rel="stylesheet" href="style.css"></head>
+<body class="store">
+<header class="top"><div class="wrap">
+  <a class="brand" href="#"><img src="template.webp" alt=""><span id="brand">بانک اپلیکیشن</span></a>
+  <nav><a href="library.html">دانشنامه</a><a href="#apps-title" onclick="event.preventDefault();document.getElementById('apps-title').scrollIntoView()">برنامه‌ها</a><a href="#how" onclick="event.preventDefault();document.getElementById('how').scrollIntoView()">راهنمای نصب</a></nav>
+</div></header>
+
+<section class="hero" id="hero"><div class="wrap">
+  <div>
+    <h1 id="title">بانک اپلیکیشن</h1>
+    <input id="search" type="search" placeholder="جستجوی برنامه…" aria-label="جستجوی برنامه">
+  </div>
+  <img class="emblem" src="template.webp" alt="نشان خانواده">
+</div></section>
+
+<main class="wrap">
+  <a id="all" class="btn ghost" href="#" hidden>→ دیدن همه برنامه‌ها</a>
+  <div class="head"><h2 id="apps-title">برنامه‌ها</h2></div>
+  <div id="list" class="grid"><p class="empty">در حال بارگذاری…</p></div>
+
+  <section id="libsec">
+    <div class="head"><h2>دانشنامه خانواده</h2><a class="btn ghost" href="library.html">جستجو و دیدن همه</a></div>
+    <div id="lib-home"></div>
+  </section>
+
+  <section id="how">
+    <div class="head"><h2>چطور نصب کنم؟</h2></div>
+    <ol class="steps">
+      <li><b>دانلود</b><span>روی «دانلود برای اندروید» بزنید و صبر کنید تمام شود.</span></li>
+      <li><b>اجازه نصب</b><span>فایل را باز کنید. اگر پرسید، «نصب از این منبع» را اجازه دهید.</span></li>
+      <li><b>آیفون</b><span>«نسخه وب» را در Safari باز کنید، دکمه اشتراک‌گذاری و سپس Add to Home Screen.</span></li>
+    </ol>
+  </section>
+</main>
+<footer><div class="wrap"><span>MOHAJER</span><a href="admin.html">مدیریت</a></div></footer>
+<script>
+const $=id=>document.getElementById(id);
+let apps=[];
+function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
+async function share(app,btn){
+  const url=new URL('#'+app.id,location.href).href;
+  if(navigator.share){try{await navigator.share({title:app.name,url});return}catch(e){if(e.name==='AbortError')return}}
+  try{await navigator.clipboard.writeText(url);btn.textContent='کپی شد ✓'}catch{prompt('لینک:',url)}
+}
+function render(){
+  const only=location.hash.slice(1), q=$('search').value.trim().toLowerCase();
+  const shown=apps.filter(a=>only?a.id===only:(a.name+' '+a.description).toLowerCase().includes(q));
+  $('all').hidden=!only; $('search').hidden=!!only;
+  $('hero').hidden=$('how').hidden=$('libsec').hidden=!!only;
+  $('list').replaceChildren(...shown.map(a=>{
+    const s=el('button',{className:'btn ghost',textContent:'اشتراک‌گذاری'}); s.onclick=()=>share(a,s);
+    const fresh=a.updated&&Date.now()-new Date(a.updated)<12096e5;
+    return el('article',{className:'tile'},
+      el('div',{className:'tile-top'},el('img',{src:`apps/${a.id}/_icon.png?v=${a.version}`,alt:'',loading:'lazy'}),
+        el('div',{},el('h3',{textContent:a.name}),
+          el('div',{className:'muted',textContent:`نسخه ${a.version.toLocaleString('fa')} · ${(a.size/1048576).toLocaleString('fa',{maximumFractionDigits:1})} مگابایت`}),
+          ...(fresh?[el('span',{className:'badge',textContent:'تازه'})]:[]))),
+      el('p',{textContent:a.description}),
+      el('a',{className:'btn primary wide',href:a.apk,textContent:'⬇ دانلود برای اندروید'}),
+      el('div',{className:'pairbtn'},el('a',{className:'btn ghost',href:`apps/${a.id}/index.html`,textContent:'نسخه وب'}),s));
+  }));
+  if(!shown.length)$('list').replaceChildren(el('p',{className:'empty',textContent:'برنامه‌ای پیدا نشد.'}));
+}
+fetch('config.json',{cache:'no-store'}).then(r=>r.json()).then(c=>{$('title').textContent=$('brand').textContent=document.title=c.title}).catch(()=>{});
+fetch('apps.json',{cache:'no-store'}).then(r=>r.json()).then(d=>{apps=d;render()}).catch(()=>$('list').textContent='فهرست بارگذاری نشد؛ صفحه را دوباره باز کنید.');
+$('search').oninput=render; onhashchange=()=>{render();scrollTo(0,0)};
+</script>
+<script src="library.js"></script>
+</body></html>
